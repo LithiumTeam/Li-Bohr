@@ -22,40 +22,6 @@ const STAR_SEED = 1337;
 const BIG_LIMIT = 1000;
 const FA_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
 
-const ION_MIN_E = [
-    0, 0, 1, 2, 2, 2, 2, 2, 6,
-    8, 9, 10, 10, 10, 10, 10, 10, 10,
-    17, 18, 18, 18, 18, 18, 18, 18, 20,
-    23, 24, 26, 28, 28, 28, 28, 28, 28,
-    35, 36, 36, 36, 36, 36, 36, 36, 36,
-    41, 42, 45, 46, 46, 46, 46, 46, 46,
-    48, 54, 54, 54, 54, 56, 57, 58, 59,
-    60, 61, 61, 63, 64, 65, 66, 67, 68,
-    68, 68, 67, 68, 68, 70, 72, 72, 78,
-    78, 78, 78, 78, 78, 82, 86, 86, 86,
-    86, 86, 86, 88, 88, 90, 92, 93, 94,
-    95, 97, 98, 99, 100, 100, 101, 102, 103,
-    104, 105, 106, 109, 110, 110, 110, 112, 112,
-    116, 116
-];
-
-const ION_MAX_E = [
-    0, 2, 2, 4, 4, 8, 10, 10, 10,
-    10, 11, 12, 12, 13, 18, 18, 18, 18,
-    19, 20, 20, 21, 22, 23, 24, 25, 28,
-    27, 28, 29, 30, 31, 36, 36, 36, 36,
-    37, 38, 38, 39, 40, 41, 42, 43, 46,
-    46, 46, 47, 48, 49, 54, 54, 54, 54,
-    55, 56, 56, 57, 58, 59, 60, 61, 62,
-    63, 64, 65, 66, 67, 68, 69, 70, 71,
-    72, 73, 74, 75, 76, 77, 78, 79, 80,
-    81, 86, 86, 86, 86, 87, 88, 88, 89,
-    90, 91, 92, 93, 94, 95, 96, 97, 98,
-    99, 100, 101, 102, 103, 104, 105, 106, 107,
-    108, 109, 110, 112, 112, 113, 114, 115, 116,
-    118, 118
-];
-
 const STABLE_E = [2, 10, 28, 60, 110, 182, 280, 408];
 
 const ELEMENTS = [
@@ -462,11 +428,11 @@ function getElectronSprite(pal) {
     return sprite;
 }
 
-function drawElectrons(cx, cy, shells, orbitStart, orbitGap, electrons, pal) {
+function drawElectrons(cx, cy, shells, orbitStart, orbitGap, electrons, pal, t) {
     const pos = [];
     shells.forEach((count, i) => {
         const radius = orbitStart + i * orbitGap;
-        const offset = -Math.PI / 2 + i * 0.4;
+        const offset = -Math.PI / 2 + i * 0.4 + (0.5 / (i + 1)) * t;
         for (let j = 0; j < count; j++) {
             pos.push({ radius, angle: offset + (j / count) * Math.PI * 2 });
         }
@@ -515,7 +481,11 @@ function drawAtomName(protons, neutrons, pal) {
     ctx.restore();
 }
 
-function drawAtom(protons, neutrons, electrons, pal, named) {
+let staticLayer = null;
+let staticGeom = null;
+let animId = 0;
+
+function drawAtomStatic(protons, neutrons, electrons, pal, named) {
     const cx = canvas.width / 2;
     const cy = canvas.height / 2;
     const half = Math.min(cx, cy);
@@ -532,8 +502,6 @@ function drawAtom(protons, neutrons, electrons, pal, named) {
     const orbitGap = shells.length > 1 ? (half - 52 - orbitStart) / (shells.length - 1) : 0;
 
     shells.forEach((_, i) => drawOrbit(cx, cy, orbitStart + i * orbitGap, pal));
-
-    drawElectrons(cx, cy, shells, orbitStart, orbitGap, electrons, pal);
 
     if (nucleons > 0) {
         const rings = Math.ceil(Math.sqrt(nucleons));
@@ -555,6 +523,42 @@ function drawAtom(protons, neutrons, electrons, pal, named) {
     }
 
     if (named !== false) drawAtomName(protons, neutrons, pal);
+
+    staticLayer = document.createElement("canvas");
+    staticLayer.width = canvas.width;
+    staticLayer.height = canvas.height;
+    staticLayer.getContext("2d").drawImage(canvas, 0, 0);
+    staticGeom = { cx, cy, shells, orbitStart, orbitGap, electrons, pal };
+}
+
+function drawAtomFrame(t) {
+    if (!staticGeom) return;
+    ctx.drawImage(staticLayer, 0, 0);
+    const g = staticGeom;
+    drawElectrons(g.cx, g.cy, g.shells, g.orbitStart, g.orbitGap, g.electrons, g.pal, t);
+}
+
+function stopAnim() {
+    if (animId) cancelAnimationFrame(animId);
+    animId = 0;
+    staticLayer = null;
+    staticGeom = null;
+}
+
+function startAnim() {
+    if (animId) return;
+    let lastAt = 0;
+    const frame = () => {
+        animId = 0;
+        const now = performance.now();
+        const minGap = staticGeom && staticGeom.electrons > 1500 ? 150 : 33;
+        if (now - lastAt >= minGap) {
+            lastAt = now;
+            drawAtomFrame(now / 1000);
+        }
+        animId = requestAnimationFrame(frame);
+    };
+    animId = requestAnimationFrame(frame);
 }
 
 function drawEmpty(pal) {
@@ -580,11 +584,14 @@ async function render() {
     }
     if (seq !== renderSeq) return;
     if (!lastCounts) {
+        stopAnim();
         drawEmpty(PALETTES[currentTheme()]);
         return;
     }
-    drawAtom(lastCounts.protons, lastCounts.neutrons, lastCounts.electrons, PALETTES[currentTheme()], lastCounts.named);
+    drawAtomStatic(lastCounts.protons, lastCounts.neutrons, lastCounts.electrons, PALETTES[currentTheme()], lastCounts.named);
+    drawAtomFrame(performance.now() / 1000);
     atomUrl = canvas.toDataURL("image/png");
+    startAnim();
 }
 
 function parseCount(value) {
@@ -1035,7 +1042,7 @@ form.addEventListener("submit", (e) => {
         generateBtn.disabled = true;
         return;
     }
-    const named = protons > 118 || (electrons >= ION_MIN_E[protons] && electrons <= ION_MAX_E[protons]);
+    const named = protons >= 1 && protons <= 118 && electrons === protons && neutrons === ISOTOPE[protons] - protons;
     if (Math.max(protons, neutrons, electrons) > BIG_LIMIT) {
         pendingCounts = { protons, neutrons, electrons, named };
         bigWarn.hidden = false;
@@ -1047,7 +1054,7 @@ form.addEventListener("submit", (e) => {
 function applyCounts(protons, neutrons, electrons, named) {
     bigWarn.hidden = true;
     pendingCounts = null;
-    if (named && protons > 118 && STABLE_E.indexOf(electrons) === -1) {
+    if (protons > 118 && STABLE_E.indexOf(electrons) === -1) {
         showChemWarn("info", "تعداد الکترون‌ها با آرایش پایدار لایه‌ها مطابقت ندارد");
     } else {
         hideChemWarn();
